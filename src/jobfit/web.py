@@ -102,8 +102,10 @@ async def protect_private_features(request: Request, call_next):
 
 @app.get("/healthz", include_in_schema=False)
 def healthcheck() -> JSONResponse:
-    with SessionFactory() as session:
-        session.execute(select(1))
+    # Render polls this endpoint continuously. A database query here keeps a
+    # serverless Neon compute awake and creates needless provider traffic.
+    # This is a process liveness check; database failures remain visible on
+    # database-backed routes and in the application logs.
     return JSONResponse({"status": "ok"})
 
 
