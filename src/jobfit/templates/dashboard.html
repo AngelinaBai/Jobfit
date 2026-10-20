@@ -208,7 +208,7 @@
             </label>
             <label>Identifier / page URL<input required name="source_identifier" value="{{ source.source_identifier }}"></label>
             <label>Career URL<input name="careers_url" value="{{ source.careers_url or '' }}"></label>
-            <label class="checkbox-label"><input type="checkbox" name="enabled" {% if source.enabled %}checked{% endif %}> Enabled for scheduled scans</label>
+            <label class="checkbox-label"><input type="checkbox" name="enabled" {% if source.enabled %}checked{% endif %}> Included in refresh scans</label>
             <button class="primary" type="submit">Save changes</button>
           </form>
           <form class="danger-form" method="post" action="/sources/{{ source.id }}/delete" onsubmit="return confirm('Delete this source? Untracked jobs will be removed. Tracked applications will be preserved.');">
@@ -235,7 +235,7 @@
     <div class="architecture-grid">
       <article><strong>Ingestion</strong><span>Conservative connectors with bounded timeouts and failure preservation.</span></article>
       <article><strong>Matching</strong><span>Explainable scoring for role, skills, seniority, location, degree, and sponsorship signals.</span></article>
-      <article><strong>Operations</strong><span>FastAPI, PostgreSQL, scheduled scans, health checks, and idempotent migrations.</span></article>
+      <article><strong>Operations</strong><span>FastAPI, PostgreSQL, manual refresh scans, health checks, and idempotent migrations.</span></article>
     </div>
   </section>
   {% endif %}

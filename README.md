@@ -54,7 +54,7 @@ The included configuration uses:
 
 - a free Docker-based Render web service with a `/healthz` health check;
 - a free Neon serverless PostgreSQL database;
-- a GitHub Actions workflow that refreshes public sources every six hours; and
+- a manually triggered GitHub Actions workflow that refreshes public sources; and
 - production public mode with administrator authentication for private data and
   every write operation.
 
@@ -77,7 +77,7 @@ in Render to access those controls.
    service and no Render database or cron service.
 5. In GitHub, open **Actions → Refresh Job Listings → Run workflow** to populate
    the database immediately. The workflow safely seeds the built-in public source
-   catalog on a new database. Future scans run automatically every six hours.
+   catalog on a new database. Future scans run only when manually triggered.
 6. After Render finishes deploying, open its URL and add it to the GitHub
    repository description and your résumé.
 

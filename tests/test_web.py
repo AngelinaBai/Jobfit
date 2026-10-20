@@ -113,7 +113,8 @@ def test_render_and_github_deployment_files_exist():
     assert "pytest" in workflow
     assert "jobfit-scan --create-tables --seed-sources" in scan_workflow
     assert "secrets.DATABASE_URL" in scan_workflow
-    assert "schedule:" in scan_workflow
+    assert "schedule:" not in scan_workflow
+    assert "workflow_dispatch:" in scan_workflow
 
 
 def test_v072_dashboard_has_source_management_controls():
