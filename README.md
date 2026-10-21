@@ -103,6 +103,38 @@ tested first.
 
 ## Web workflow
 
+### Local data refresh
+
+The hosted website runs independently of this Mac. You do not need to start the
+local server to use the website. To open the local interface, run `jobfit-web`
+with `.env` loaded and visit `http://127.0.0.1:8000`.
+
+The local database can receive a one-way refresh of hosted sources, listings,
+applications (including notes and résumé versions), and scan history:
+
+```bash
+.venv/bin/python scripts/sync_from_cloud.py
+```
+
+This command reads `DATABASE_URL` (local) and `CLOUD_DATABASE_URL` (hosted) from
+the ignored `.env`. It requires Docker with `jobfit-postgres-1` running, internet
+access, and the PostgreSQL 18 Docker image. It first backs up both databases into
+timestamped directories under `archives/backups/`, restores the dumps into
+separate verification databases, and checks all four table counts before
+merging. After a successful sync without conflicts, it removes only those
+temporary verification databases; the timestamped backup files are retained.
+It never deletes local-only records or writes back to the hosted
+database. Newer hosted application edits replace older copies; equal-time
+differences and newer local edits are preserved and reported for reconciliation.
+Changes made locally are not automatically sent to the website.
+
+A Codex task refresh is scheduled every six hours on this Mac. The local web
+server can remain stopped, but the Mac, Docker, and Codex scheduler must be
+available for refreshes to run. Use the command above for an immediate refresh.
+Verification counts and conflicts are recorded in each backup's
+`verification.json` and `sync-report.json`. Backups contain private data and
+must remain ignored by Git.
+
 Start JobFit:
 
 ```bash

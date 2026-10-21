@@ -87,6 +87,9 @@ footer { padding:28px; text-align:center; color:var(--muted); }
 .notes-cell { max-width:220px; white-space:normal; }
 .table-actions { min-width:340px; }
 .table-actions > form { display:grid; grid-template-columns:110px 100px 1fr auto; gap:6px; margin-top:7px; }
+.application-row-actions { display:flex; align-items:center; gap:7px; }
+.application-row-actions .link-button,.application-row-actions form,.application-row-actions button { margin:0; }
+.application-row-actions .delete-application-form { display:block; }
 .table-actions input,.table-actions select,.table-actions button { margin:0; padding:7px 8px; }
 .status-applied { background:#eef4ff; color:#3538cd; }.status-assessment{background:#fff6ed;color:#c4320a}.status-interview{background:#f4f3ff;color:#5925dc}.status-offer{background:#ecfdf3;color:#027a48}.status-rejected{background:#fef3f2;color:#b42318}
 @media(max-width:1050px){ .application-metrics{grid-template-columns:repeat(3,1fr)} .manual-application-form{grid-template-columns:1fr 1fr} }

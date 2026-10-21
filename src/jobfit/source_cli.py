@@ -5,11 +5,13 @@ import argparse
 from sqlalchemy import select
 
 from jobfit.config import Settings
+from jobfit.connectors.factory import build_connector
 from jobfit.db import build_engine, build_session_factory
 from jobfit.logging_config import configure_logging
 from jobfit.models import JobSource
-from jobfit.services.sources import add_source, seed_default_sources
+from jobfit.services.sources import add_source, seed_qualified_sources
 from jobfit.services.career_discovery import discover_career_source
+from jobfit.services.source_onboarding import required_opportunities, verify_source_candidate
 
 
 def parse_args() -> argparse.Namespace:
@@ -25,7 +27,9 @@ def parse_args() -> argparse.Namespace:
     discover_parser.add_argument("--company", required=True)
     discover_parser.add_argument("--url", required=True)
 
-    subparsers.add_parser("seed", help="Add the built-in starter source set")
+    subparsers.add_parser(
+        "seed", help="Add starter sources that currently have qualifying jobs"
+    )
     subparsers.add_parser("list", help="List configured sources")
     return parser.parse_args()
 
@@ -52,6 +56,18 @@ def main() -> None:
 
         if args.command == "discover":
             detection = discover_career_source(args.url, timeout_seconds=settings.http_timeout_seconds)
+            connector = build_connector(
+                detection.source_type, timeout_seconds=settings.http_timeout_seconds
+            )
+            candidate = verify_source_candidate(
+                company_name=args.company,
+                detection=detection,
+                connector=connector,
+            )
+            if not required_opportunities(list(candidate.jobs)):
+                raise RuntimeError(
+                    "Source was not added because it has no qualifying new-grad jobs."
+                )
             source, created = add_source(
                 session,
                 company_name=args.company,
@@ -65,8 +81,13 @@ def main() -> None:
             return
 
         if args.command == "seed":
-            added, existing = seed_default_sources(session)
-            print(f"Starter sources ready: {added} added, {existing} already present.")
+            added, existing, skipped = seed_qualified_sources(
+                session, timeout_seconds=settings.http_timeout_seconds
+            )
+            print(
+                f"Starter sources ready: {added} added, {existing} already present, "
+                f"{skipped} skipped without a qualifying live job."
+            )
             return
 
         sources = session.scalars(select(JobSource).order_by(JobSource.id)).all()

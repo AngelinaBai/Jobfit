@@ -7,6 +7,7 @@ from jobfit.services.career_discovery import CareerSourceDetection
 from jobfit.services.scan_verification import ScanVerificationError
 from jobfit.services.source_onboarding import (
     SourceVerificationInconclusive,
+    required_opportunities,
     verify_source_candidate,
 )
 
@@ -77,3 +78,40 @@ def test_candidate_returns_verified_jobs_for_persistence() -> None:
     )
     assert len(candidate.jobs) == 1
     assert candidate.jobs[0].external_job_id == "123"
+
+
+def test_required_opportunities_rejects_internships_and_opt_conflicts() -> None:
+    qualified = real_job()
+    unrelated = NormalizedJob(
+        external_job_id="456",
+        title="Senior Sales Manager",
+        company="Example",
+        location="New York, NY",
+        description="Lead sales.",
+        job_url="https://example.com/jobs/456",
+        date_posted=datetime(2026, 8, 14, tzinfo=UTC),
+        content_hash="b" * 64,
+    )
+    conflict = NormalizedJob(
+        external_job_id="789",
+        title="Machine Learning Intern",
+        company="Example",
+        location="New York, NY",
+        description="Must be authorized to work in the US without sponsorship.",
+        job_url="https://example.com/jobs/789",
+        date_posted=datetime(2026, 8, 14, tzinfo=UTC),
+        content_hash="c" * 64,
+    )
+
+    internship = NormalizedJob(
+        external_job_id="intern-1",
+        title="Software Engineer Intern",
+        company="Example",
+        location="New York, NY",
+        description="Build software with Python.",
+        job_url="https://example.com/jobs/intern-1",
+        date_posted=datetime(2026, 8, 14, tzinfo=UTC),
+        content_hash="d" * 64,
+    )
+
+    assert required_opportunities([qualified, internship, unrelated, conflict]) == [qualified]

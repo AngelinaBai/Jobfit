@@ -32,20 +32,49 @@ def _canonical_job_url(value: str | None) -> str:
     return f"{host}{path}"
 
 
-def job_duplicate_keys(job: Job) -> set[str]:
-    """Return conservative identities used to suppress rediscovered tracked jobs.
-
-    Source/external IDs remain the persistence identity. These keys are only a
-    presentation-layer safeguard, so no job or application history is deleted.
-    """
+def job_identity_keys(
+    *, company: str | None, title: str | None, location: str | None, job_url: str | None
+) -> set[str]:
+    """Return conservative identities for a normalized job posting."""
     keys: set[str] = set()
-    canonical_url = _canonical_job_url(job.job_url)
+    canonical_url = _canonical_job_url(job_url)
     if canonical_url:
         keys.add(f"url:{canonical_url}")
 
-    company = _normalize_text(job.company)
-    title = _normalize_text(job.title)
-    location = _normalize_text(job.location)
-    if company and title:
-        keys.add(f"role:{company}|{title}|{location}")
+    normalized_company = _normalize_text(company)
+    normalized_title = _normalize_text(title)
+    normalized_location = _normalize_text(location)
+    if normalized_company and normalized_title:
+        keys.add(f"role:{normalized_company}|{normalized_title}|{normalized_location}")
     return keys
+
+
+def job_duplicate_keys(job: Job) -> set[str]:
+    """Return conservative identities used to suppress rediscovered jobs.
+
+    These keys support non-destructive persistence and presentation checks; no
+    job or application history is deleted when a duplicate is recognized.
+    """
+    return job_identity_keys(
+        company=job.company,
+        title=job.title,
+        location=job.location,
+        job_url=job.job_url,
+    )
+
+
+def deduplicate_jobs(jobs: list[Job]) -> list[Job]:
+    """Keep the first occurrence of each posting identity without deleting data.
+
+    Callers control which duplicate wins through input ordering. A match on
+    either canonical URL or normalized company/title/location is sufficient.
+    """
+    unique: list[Job] = []
+    seen_keys: set[str] = set()
+    for job in jobs:
+        keys = job_duplicate_keys(job)
+        if keys and keys & seen_keys:
+            continue
+        unique.append(job)
+        seen_keys.update(keys)
+    return unique

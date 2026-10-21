@@ -23,21 +23,31 @@ from jobfit.db import build_engine, build_session_factory
 from jobfit.migrations import apply_migrations
 from jobfit.models import Application, ApplicationStatus, Base, Job, JobSource, ScanRun
 from jobfit.profile import DEFAULT_JOB_QUERY
-from jobfit.services.applications import add_manual_application, set_application_status
+from jobfit.services.applications import (
+    add_manual_application,
+    delete_application,
+    set_application_status,
+)
 from jobfit.services.browser_import import import_browser_job
 from jobfit.services.career_discovery import discover_career_source
-from jobfit.services.deduplication import job_duplicate_keys
-from jobfit.services.filtering import MAX_POSTED_AGE_DAYS, matches_terms
+from jobfit.services.deduplication import deduplicate_jobs, job_duplicate_keys
+from jobfit.services.filtering import (
+    DEFAULT_OPPORTUNITY_TYPE,
+    MAX_POSTED_AGE_DAYS,
+    matches_opportunity_type,
+    matches_terms,
+)
 from jobfit.services.ingestion import ingest_verified_jobs, scan_source
 from jobfit.services.matching import SponsorshipAssessment, score_job
+from jobfit.services.scan_verification import verify_scan_jobs
 from jobfit.services.sources import (
-    DEFAULT_SOURCES,
     add_source,
     delete_source_preserving_applications,
+    seed_qualified_sources,
     set_source_enabled,
     update_source,
 )
-from jobfit.services.source_onboarding import verify_source_candidate
+from jobfit.services.source_onboarding import required_opportunities, verify_source_candidate
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -128,6 +138,7 @@ def _get_dashboard_jobs(
     sort_mode: str,
     keyword_scope: str,
     career_track: str,
+    opportunity_type: str,
 ) -> list[dict]:
     query_terms = _parse_terms(query)
     location_terms = _parse_terms(location)
@@ -155,10 +166,15 @@ def _get_dashboard_jobs(
                 or_(*(Job.location.ilike(f"%{term}%") for term in location_terms))
             )
 
-        # Bound full-description transfer and scoring to a recent candidate
-        # window; all persisted jobs and application records remain intact.
+        # The dashboard renders at most ``limit`` rows. Pulling 10,000 full
+        # descriptions for every page view wastes serverless database transfer,
+        # so retain a bounded oversampling window for the Python-only filters.
         candidate_limit = min(2_000, max(500, limit * 10))
         jobs = list(session.scalars(statement.limit(candidate_limit)).unique().all())
+        # Public boards sometimes expose the same role under multiple source
+        # IDs or tracking URLs. Keep only the newest discovered copy in the
+        # feed while preserving every stored row and application record.
+        jobs = deduplicate_jobs(jobs)
 
         hidden_statuses = {
             ApplicationStatus.APPLIED.value,
@@ -182,6 +198,8 @@ def _get_dashboard_jobs(
     rows: list[dict] = []
 
     for job in jobs:
+        if not matches_opportunity_type(job.title, opportunity_type, job.description):
+            continue
         # Once an application moves beyond Saved, it belongs to Applications,
         # not the discovery/search workflow.
         if job.application and job.application.status in hidden_statuses:
@@ -294,6 +312,9 @@ def dashboard(
     sort_mode: str = Query("today"),
     keyword_scope: str = Query("title"),
     career_track: str = Query("all"),
+    opportunity_type: str = Query(
+        DEFAULT_OPPORTUNITY_TYPE, pattern="^(both|new-grad|intern)$"
+    ),
     message: str | None = Query(None),
 ) -> HTMLResponse:
     is_admin = _has_admin_credentials(request)
@@ -309,6 +330,7 @@ def dashboard(
         sort_mode=sort_mode,
         keyword_scope=keyword_scope,
         career_track=career_track,
+        opportunity_type=opportunity_type,
     )
 
     with SessionFactory() as session:
@@ -355,6 +377,7 @@ def dashboard(
                 "sort_mode": sort_mode,
                 "keyword_scope": keyword_scope,
                 "career_track": career_track,
+                "opportunity_type": opportunity_type,
             },
             "message": message,
             "statuses": [ApplicationStatus.SAVED.value],
@@ -374,7 +397,10 @@ def applications_page(
     with SessionFactory() as session:
         statement = (
             select(Application)
-            .options(joinedload(Application.job).joinedload(Job.source))
+            .options(
+                joinedload(Application.job).defer(Job.description),
+                joinedload(Application.job).joinedload(Job.source),
+            )
             .order_by(Application.updated_at.desc())
         )
         if status != "all":
@@ -479,6 +505,17 @@ def update_application_status(
     return RedirectResponse(url=f"/applications?message=Application+updated+to+{status}.", status_code=303)
 
 
+@app.post("/applications/{application_id}/delete")
+def remove_application(application_id: int) -> RedirectResponse:
+    with SessionFactory() as session:
+        try:
+            company, title = delete_application(session, application_id=application_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+    message = f"Deleted application for {company} — {title}."
+    return RedirectResponse(url=f"/applications?message={quote_plus(message)}", status_code=303)
+
+
 @app.post("/scan")
 def run_scan() -> RedirectResponse:
     inserted = updated = scanned = failures = 0
@@ -506,19 +543,15 @@ def run_scan() -> RedirectResponse:
 
 @app.post("/sources/seed")
 def seed_sources() -> RedirectResponse:
-    added = 0
     with SessionFactory() as session:
-        for source in DEFAULT_SOURCES:
-            _, created = add_source(
-                session,
-                company_name=source.company_name,
-                source_type=source.source_type,
-                source_identifier=source.source_identifier,
-                careers_url=source.careers_url,
-            )
-            if created:
-                added += 1
-    return RedirectResponse(url=f"/?message=Added+{added}+new+starter+source(s).", status_code=303)
+        added, existing, skipped = seed_qualified_sources(
+            session, timeout_seconds=settings.http_timeout_seconds
+        )
+    message = (
+        f"Starter sources: {added} added, {existing} already present, "
+        f"{skipped} skipped without a qualifying live job."
+    )
+    return RedirectResponse(url=f"/?message={quote_plus(message)}", status_code=303)
 
 
 @app.post("/sources/add")
@@ -528,18 +561,46 @@ def create_source(
     source_type: Annotated[str, Form()] = "greenhouse",
     careers_url: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
-    with SessionFactory() as session:
-        try:
-            add_source(
+    company = company_name.strip()
+    kind = source_type.strip().lower()
+    identifier = source_identifier.strip()
+    try:
+        connector = build_connector(
+            kind, timeout_seconds=settings.http_timeout_seconds
+        )
+        proposed = JobSource(
+            company_name=company,
+            source_type=kind,
+            source_identifier=identifier,
+            careers_url=(careers_url or "").strip() or None,
+            enabled=True,
+        )
+        fetched = connector.fetch_jobs(
+            source_identifier=identifier,
+            company_name=company,
+        )
+        verified = verify_scan_jobs(proposed, fetched)
+        if not required_opportunities(verified):
+            raise ValueError(
+                "No qualifying new-grad jobs were found; the source was not added."
+            )
+
+        with SessionFactory() as session:
+            source, created = add_source(
                 session,
-                company_name=company_name.strip(),
-                source_type=source_type.strip().lower(),
-                source_identifier=source_identifier.strip(),
+                company_name=company,
+                source_type=kind,
+                source_identifier=identifier,
                 careers_url=(careers_url or "").strip() or None,
             )
-            message = f"Added {company_name}."
-        except Exception as exc:
-            message = str(exc)
+            summary = ingest_verified_jobs(session, source, verified)
+        action = "Added" if created else "Updated"
+        message = (
+            f"{action} {company} with {summary.jobs_found} verified jobs, "
+            "including a qualifying new-grad opportunity."
+        )
+    except Exception as exc:
+        message = str(exc)
     return RedirectResponse(url=f"/?message={quote_plus(message)}", status_code=303)
 
 
@@ -642,6 +703,10 @@ def discover_source(
             detection=detection,
             connector=connector,
         )
+        if not required_opportunities(list(candidate.jobs)):
+            raise ValueError(
+                "No qualifying new-grad jobs were found; the source was not added."
+            )
         with SessionFactory() as session:
             source, created = add_source(
                 session,

@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 
 
@@ -26,6 +27,12 @@ def test_dashboard_has_title_only_keyword_scope_and_live_filtering():
     assert 'form.requestSubmit()' in template
     assert 'value="today"' in template
     assert 'Tech + Quant' in template
+    assert 'name="opportunity_type"' in template
+    assert "New grad + internships" in template
+    assert "New grad only" in template
+    assert 'DEFAULT_OPPORTUNITY_TYPE = "new-grad"' in (
+        root / "src/jobfit/services/filtering.py"
+    ).read_text()
 
 
 def test_safari_bookmarklet_templates_and_routes_exist():
@@ -61,6 +68,9 @@ def test_v072_has_separate_application_tracker_and_manual_entry():
     assert 'href="/applications"' in dashboard
     assert '@app.get("/applications"' in web
     assert '@app.post("/applications/manual"' in web
+    assert 'action="/applications/{{ application.id }}/delete"' in applications
+    assert 'class="application-row-actions"' in applications
+    assert '@app.post("/applications/{application_id}/delete")' in web
 
 
 def test_v072_jobs_page_hides_post_application_statuses():
@@ -93,6 +103,29 @@ def test_public_portfolio_mode_hides_private_controls_and_requires_admin():
     assert "protect_private_features" in web
     assert 'PRIVATE_GET_PATHS = {"/applications", "/safari", "/admin/jobs"}' in web
     assert '@app.get("/healthz"' in web
+
+
+def test_healthcheck_does_not_keep_serverless_database_awake():
+    root = Path(__file__).parents[1]
+    module = ast.parse((root / "src/jobfit/web.py").read_text())
+    healthcheck = next(
+        node
+        for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "healthcheck"
+    )
+    referenced_names = {
+        node.id for node in ast.walk(healthcheck) if isinstance(node, ast.Name)
+    }
+    assert "SessionFactory" not in referenced_names
+    assert "engine" not in referenced_names
+
+
+def test_database_backed_pages_bound_unnecessary_transfer():
+    root = Path(__file__).parents[1]
+    web = (root / "src/jobfit/web.py").read_text()
+    assert "candidate_limit = min(2_000, max(500, limit * 10))" in web
+    assert "statement.limit(candidate_limit)" in web
+    assert "joinedload(Application.job).defer(Job.description)" in web
 
 
 def test_render_and_github_deployment_files_exist():

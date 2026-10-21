@@ -12,9 +12,10 @@ from jobfit.db import build_engine, build_session_factory
 from jobfit.logging_config import configure_logging
 from jobfit.migrations import apply_migrations
 from jobfit.models import Base, Job, JobSource, SourceType
+from jobfit.services.filtering import DEFAULT_OPPORTUNITY_TYPE, matches_opportunity_type
 from jobfit.services.matching import SponsorshipAssessment, score_job
 from jobfit.services.ingestion import scan_source
-from jobfit.services.sources import seed_default_sources
+from jobfit.services.sources import seed_qualified_sources
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,10 @@ def parse_args() -> argparse.Namespace:
 def _print_new_jobs(jobs: list[Job]) -> None:
     ranked = []
     for job in jobs:
+        if not matches_opportunity_type(
+            job.title, DEFAULT_OPPORTUNITY_TYPE, job.description
+        ):
+            continue
         result = score_job(job)
         if result.score < 45 or not result.eligible:
             continue
@@ -76,10 +81,12 @@ def main() -> None:
 
     with session_factory() as session:
         if args.seed_sources:
-            added, existing = seed_default_sources(session)
+            added, existing, skipped = seed_qualified_sources(
+                session, timeout_seconds=settings.http_timeout_seconds
+            )
             logger.info(
                 "default_sources_ready",
-                extra={"added": added, "existing": existing},
+                extra={"added": added, "existing": existing, "skipped": skipped},
             )
 
         sources = session.scalars(

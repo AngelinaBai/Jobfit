@@ -114,6 +114,30 @@ def test_repost_refreshes_posting_date_without_creating_a_duplicate(session: Ses
     assert jobs[0].date_posted.replace(tzinfo=UTC) == reposted_at
 
 
+def test_changed_external_id_does_not_duplicate_same_posting(session: Session) -> None:
+    source = make_source(session)
+    scan_source(session, source, StubConnector([make_job()]))
+    changed_id = make_job(content_hash="b" * 64)
+    changed_id = NormalizedJob(
+        external_job_id="replacement-456",
+        title=changed_id.title,
+        company=changed_id.company,
+        location=changed_id.location,
+        description="Updated description",
+        job_url="https://example.com/jobs/123?tracking=new",
+        date_posted=changed_id.date_posted,
+        content_hash=changed_id.content_hash,
+    )
+
+    summary = scan_source(session, source, StubConnector([changed_id]))
+
+    jobs = session.scalars(select(Job)).all()
+    assert summary.inserted == 0
+    assert summary.updated == 1
+    assert len(jobs) == 1
+    assert jobs[0].description == "Updated description"
+
+
 def test_failure_is_recorded(session: Session) -> None:
     source = make_source(session)
 

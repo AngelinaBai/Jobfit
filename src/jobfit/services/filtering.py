@@ -21,6 +21,19 @@ DEFAULT_TITLE_KEYWORDS = (
     "trading",
 )
 
+DEFAULT_OPPORTUNITY_TYPE = "new-grad"
+
+NEW_GRAD_TITLE_PATTERNS = (
+    r"\bnew grad(?:uate)?\b",
+    r"\brecent grad(?:uate)?\b",
+    r"\bgraduate program\b",
+    r"\buniversity graduate\b",
+    r"\bcampus hire\b",
+    r"\b20\d{2} grads?\b",
+    r"\b20\d{2} graduate\b",
+    r"\bgraduate\b",
+)
+
 MAX_POSTED_AGE_DAYS = 90
 
 SENIOR_MARKERS = (
@@ -47,14 +60,7 @@ TITLE_SENIORITY_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "new-grad",
-        (
-            r"\bnew grad(?:uate)?\b",
-            r"\brecent grad(?:uate)?\b",
-            r"\bgraduate program\b",
-            r"\buniversity graduate\b",
-            r"\bcampus hire\b",
-            r"\b20\d{2} grads?\b",
-        ),
+        NEW_GRAD_TITLE_PATTERNS,
     ),
     (
         "entry",
@@ -139,6 +145,37 @@ def matches_terms(text: str, terms: list[str] | tuple[str, ...]) -> bool:
             return True
     return False
 
+
+def matches_opportunity_type(
+    title: str,
+    requested: str,
+    description: str = "",
+) -> bool:
+    """Match internships and broadly defined early-career opportunities.
+
+    A new-grad opportunity does not need to contain the literal words ``new
+    grad``. Explicit junior/entry title signals and descriptions requiring no
+    more than one year of experience also qualify. Explicit mid/senior titles
+    remain excluded even when their descriptions contain a low year count.
+    """
+    normalized = " ".join(title.lower().split())
+    is_intern = bool(re.search(r"\bintern(?:ship)?\b|\bco[- ]?op\b", normalized))
+    title_seniority = classify_title_seniority(title)
+    required_years = extract_required_experience_years(description)
+    has_new_grad_wording = any(
+        re.search(pattern, normalized) for pattern in NEW_GRAD_TITLE_PATTERNS
+    )
+    is_new_grad = has_new_grad_wording or title_seniority == "entry" or (
+        title_seniority not in {"mid", "senior"}
+        and required_years is not None
+        and required_years <= 1
+    )
+    if requested == "new-grad":
+        return is_new_grad
+    if requested == "intern":
+        return is_intern
+    return is_new_grad or is_intern
+
 def classify_seniority(title: str, description: str = "") -> str:
     title_signal = classify_title_seniority(title)
     required_years = extract_required_experience_years(description)
@@ -182,6 +219,12 @@ def extract_required_experience_years(description: str) -> int | None:
     for pattern in patterns:
         for match in re.finditer(pattern, text):
             candidates.append(int(match.group(1)))
+
+    if re.search(
+        r"\b(?:no (?:prior|previous)(?: professional| work)?|no professional)\s+experience\s+(?:is\s+)?required\b",
+        text,
+    ):
+        candidates.append(0)
 
     return max(candidates) if candidates else None
 

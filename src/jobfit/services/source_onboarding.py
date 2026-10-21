@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
 from jobfit.connectors.base import JobConnector, NormalizedJob
-from jobfit.models import JobSource
+from jobfit.models import Job, JobSource
+from jobfit.services.filtering import DEFAULT_OPPORTUNITY_TYPE, matches_opportunity_type
+from jobfit.services.matching import CareerTrack, SponsorshipAssessment, score_job
 from jobfit.services.career_discovery import CareerSourceDetection
 from jobfit.services.scan_verification import verify_scan_jobs
 
@@ -16,6 +19,32 @@ class SourceVerificationInconclusive(RuntimeError):
 class VerifiedSourceCandidate:
     detection: CareerSourceDetection
     jobs: tuple[NormalizedJob, ...]
+
+
+def required_opportunities(jobs: list[NormalizedJob]) -> list[NormalizedJob]:
+    """Keep current-profile new-grad jobs without known eligibility conflicts."""
+    qualified: list[NormalizedJob] = []
+    for job in jobs:
+        if not matches_opportunity_type(
+            job.title, DEFAULT_OPPORTUNITY_TYPE, job.description
+        ):
+            continue
+        result = score_job(cast(Job, job))
+        if result.career_track not in {CareerTrack.TECH, CareerTrack.QUANT}:
+            continue
+        if result.title_seniority in {"mid", "senior"}:
+            continue
+        if result.degree.value == "phd-required":
+            continue
+        if result.location_region not in {"us", "china", "singapore", "unknown"}:
+            continue
+        if (
+            result.location_region == "us"
+            and result.sponsorship == SponsorshipAssessment.LIKELY_NOT_COMPATIBLE
+        ):
+            continue
+        qualified.append(job)
+    return qualified
 
 
 def verify_source_candidate(

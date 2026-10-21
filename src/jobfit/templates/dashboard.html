@@ -78,6 +78,13 @@
           <option value="adjacent" {% if filters.career_track == 'adjacent' %}selected{% endif %}>Adjacent roles</option>
         </select>
       </label>
+      <label>Opportunity type
+        <select name="opportunity_type">
+          <option value="both" {% if filters.opportunity_type == 'both' %}selected{% endif %}>New grad + internships</option>
+          <option value="new-grad" {% if filters.opportunity_type == 'new-grad' %}selected{% endif %}>New grad only</option>
+          <option value="intern" {% if filters.opportunity_type == 'intern' %}selected{% endif %}>Internships only</option>
+        </select>
+      </label>
       <label>OPT/F-1 posting signal
         <select name="sponsorship">
           {% for value, label in [('not-incompatible','Exclude explicit conflicts'),('compatible','Positive language only'),('unknown','Unstated only'),('incompatible','Explicit conflicts'),('any','Any')] %}

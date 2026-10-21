@@ -1,15 +1,19 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 import pytest
 
+from jobfit.connectors.base import NormalizedJob
 from jobfit.models import Application, Base, Job, JobSource
+from jobfit.services import sources as sources_service
 from jobfit.services.sources import (
+    SeedSource,
     add_source,
     delete_source_preserving_applications,
     seed_default_sources,
+    seed_qualified_sources,
     set_source_enabled,
     update_source,
 )
@@ -37,12 +41,81 @@ def test_add_source_is_idempotent() -> None:
         assert session.query(JobSource).count() == 1
 
 
+def test_add_ashby_source_is_idempotent_across_identifier_case() -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        first, created_first = add_source(
+            session,
+            company_name="Netic",
+            source_type="ashby",
+            source_identifier="Netic",
+            careers_url="https://jobs.ashbyhq.com/netic",
+        )
+        second, created_second = add_source(
+            session,
+            company_name="Netic",
+            source_type="ashby",
+            source_identifier="netic",
+            careers_url="https://jobs.ashbyhq.com/netic",
+        )
+
+        assert created_first is True
+        assert created_second is False
+        assert first.id == second.id
+        assert session.query(JobSource).count() == 1
+
+
 def test_seed_default_sources_can_run_twice() -> None:
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
     with Session(engine) as session:
-        assert seed_default_sources(session) == (14, 0)
-        assert seed_default_sources(session) == (0, 14)
+        assert seed_default_sources(session) == (71, 0)
+        assert seed_default_sources(session) == (0, 71)
+
+
+def test_qualified_seed_skips_board_without_required_job(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    candidates = (
+        SeedSource("Qualified", "greenhouse", "qualified", "https://example.com/qualified"),
+        SeedSource("Unrelated", "greenhouse", "unrelated", "https://example.com/unrelated"),
+    )
+    monkeypatch.setattr(sources_service, "DEFAULT_SOURCES", candidates)
+
+    qualifying_job = NormalizedJob(
+        external_job_id="1",
+        title="Data Scientist, New Grad",
+        company="Qualified",
+        location="New York, NY",
+        description="Use Python and SQL. STEM OPT candidates are welcome.",
+        job_url="https://example.com/jobs/1",
+        date_posted=datetime.now(UTC),
+        content_hash="a" * 64,
+    )
+    unrelated_job = NormalizedJob(
+        external_job_id="2",
+        title="Senior Sales Manager",
+        company="Unrelated",
+        location="New York, NY",
+        description="Lead enterprise sales.",
+        job_url="https://example.com/jobs/2",
+        date_posted=datetime.now(UTC),
+        content_hash="b" * 64,
+    )
+
+    class Connector:
+        def fetch_jobs(self, *, source_identifier: str, company_name: str):
+            return [qualifying_job] if source_identifier == "qualified" else [unrelated_job]
+
+    monkeypatch.setattr(
+        "jobfit.connectors.factory.build_connector",
+        lambda source_type, timeout_seconds: Connector(),
+    )
+
+    assert seed_qualified_sources(session, timeout_seconds=1) == (1, 0, 1)
+    stored = session.query(JobSource).all()
+    assert [source.company_name for source in stored] == ["Qualified"]
 
 
 def test_update_and_toggle_source() -> None:

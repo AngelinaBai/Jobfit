@@ -51,7 +51,13 @@
         <td>{% if application.job.source.source_identifier.startswith('manual-') %}{{ application.job.source.company_name.replace('Manual: ', '') }}{% else %}{{ application.job.source.company_name }}{% endif %}</td>
         <td>{{ application.resume_version or '—' }}</td><td class="notes-cell">{{ application.notes or '—' }}</td>
         <td>
-          <div class="table-actions">{% if application.job.job_url and application.job.job_url != 'about:blank' %}<a class="link-button" href="/jobs/{{ application.job.id }}/open" target="_blank">Open</a>{% endif %}
+          <div class="table-actions">
+          <div class="application-row-actions">
+            {% if application.job.job_url and application.job.job_url != 'about:blank' %}<a class="link-button" href="/jobs/{{ application.job.id }}/open" target="_blank">Open</a>{% endif %}
+            <form class="delete-application-form" method="post" action="/applications/{{ application.id }}/delete" onsubmit='return confirm({{ ("Delete this application for " ~ application.job.company ~ " — " ~ application.job.title ~ "? The job listing itself will not be deleted.")|tojson }});'>
+              <button class="danger" type="submit">Delete</button>
+            </form>
+          </div>
           <form method="post" action="/applications/{{ application.id }}/status">
             <select name="status">{% for item in statuses %}<option value="{{ item }}" {% if application.status == item %}selected{% endif %}>{{ item|title }}</option>{% endfor %}</select>
             <input name="resume_version" value="{{ application.resume_version or '' }}" placeholder="Resume">

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from jobfit.connectors.base import JobConnector, NormalizedJob
 from jobfit.models import Job, JobSource, JobStatus, ScanRun, ScanStatus
+from jobfit.services.deduplication import job_duplicate_keys, job_identity_keys
 from jobfit.services.scan_verification import verify_scan_jobs
 
 logger = logging.getLogger(__name__)
@@ -103,8 +104,33 @@ def _persist_verified_jobs(
 ) -> ScanSummary:
     now = datetime.now(UTC)
     inserted = updated = unchanged = 0
+    existing_jobs = list(
+        session.scalars(select(Job).where(Job.source_id == source.id)).all()
+    )
+    jobs_by_external_id = {job.external_job_id: job for job in existing_jobs}
+    jobs_by_identity = {
+        key: job for job in existing_jobs for key in job_duplicate_keys(job)
+    }
     for remote_job in remote_jobs:
-        result = _upsert_job(session, source, remote_job, now)
+        existing = jobs_by_external_id.get(remote_job.external_job_id)
+        if existing is None:
+            remote_keys = job_identity_keys(
+                company=remote_job.company,
+                title=remote_job.title,
+                location=remote_job.location,
+                job_url=remote_job.job_url,
+            )
+            existing = next(
+                (jobs_by_identity[key] for key in remote_keys if key in jobs_by_identity),
+                None,
+            )
+
+        result, persisted_job = _upsert_job(
+            session, source, remote_job, now, existing=existing
+        )
+        jobs_by_external_id[remote_job.external_job_id] = persisted_job
+        for key in job_duplicate_keys(persisted_job):
+            jobs_by_identity[key] = persisted_job
         if result == "inserted":
             inserted += 1
         elif result == "updated":
@@ -128,32 +154,27 @@ def _upsert_job(
     source: JobSource,
     remote: NormalizedJob,
     observed_at: datetime,
-) -> str:
-    existing = session.scalar(
-        select(Job).where(
-            Job.source_id == source.id,
-            Job.external_job_id == remote.external_job_id,
-        )
-    )
+    *,
+    existing: Job | None = None,
+) -> tuple[str, Job]:
 
     if existing is None:
-        session.add(
-            Job(
-                external_job_id=remote.external_job_id,
-                source_id=source.id,
-                title=remote.title,
-                company=remote.company,
-                location=remote.location,
-                description=remote.description,
-                job_url=remote.job_url,
-                date_posted=remote.date_posted,
-                date_discovered=observed_at,
-                last_seen_at=observed_at,
-                content_hash=remote.content_hash,
-                status=JobStatus.ACTIVE.value,
-            )
+        existing = Job(
+            external_job_id=remote.external_job_id,
+            source_id=source.id,
+            title=remote.title,
+            company=remote.company,
+            location=remote.location,
+            description=remote.description,
+            job_url=remote.job_url,
+            date_posted=remote.date_posted,
+            date_discovered=observed_at,
+            last_seen_at=observed_at,
+            content_hash=remote.content_hash,
+            status=JobStatus.ACTIVE.value,
         )
-        return "inserted"
+        session.add(existing)
+        return "inserted", existing
 
     existing.last_seen_at = observed_at
     existing.status = JobStatus.ACTIVE.value
@@ -163,7 +184,7 @@ def _upsert_job(
         and not _same_posting_date(existing.date_posted, remote.date_posted)
     )
     if existing.content_hash == remote.content_hash and not posting_date_changed:
-        return "unchanged"
+        return "unchanged", existing
 
     # Some ATS providers keep the same requisition ID and content when a role
     # is reposted. Record the refreshed posting date so it becomes current
@@ -177,4 +198,4 @@ def _upsert_job(
     existing.description = remote.description
     existing.job_url = remote.job_url
     existing.content_hash = remote.content_hash
-    return "updated"
+    return "updated", existing

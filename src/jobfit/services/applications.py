@@ -16,6 +16,18 @@ def get_job(session: Session, job_id: int) -> Job:
     return job
 
 
+def delete_application(session: Session, *, application_id: int) -> tuple[str, str]:
+    """Delete one tracker record without deleting its underlying job or source."""
+    application = session.get(Application, application_id)
+    if application is None:
+        raise ValueError(f"Application {application_id} was not found.")
+    company = application.job.company
+    title = application.job.title
+    session.delete(application)
+    session.commit()
+    return company, title
+
+
 def set_application_status(
     session: Session,
     *,

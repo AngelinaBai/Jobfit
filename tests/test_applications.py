@@ -4,7 +4,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from jobfit.models import ApplicationStatus, Base, Job, JobSource
-from jobfit.services.applications import add_manual_application, list_applications, set_application_status
+from jobfit.services.applications import (
+    add_manual_application,
+    delete_application,
+    list_applications,
+    set_application_status,
+)
 
 
 def make_job(session: Session) -> Job:
@@ -104,3 +109,21 @@ def test_manual_application_job_remains_available_after_session_closes() -> None
 
     assert application.job.company == "Example Trading"
     assert application.job.title == "Algorithm Researcher"
+
+
+def test_delete_application_removes_only_tracker_record(session: Session) -> None:
+    job = make_job(session)
+    application = set_application_status(session, job_id=job.id, status="applied")
+
+    assert delete_application(session, application_id=application.id) == ("Example", "Data Analyst")
+    assert list_applications(session) == []
+    assert session.get(Job, job.id) is not None
+
+
+def test_delete_application_rejects_missing_record(session: Session) -> None:
+    try:
+        delete_application(session, application_id=999)
+    except ValueError as exc:
+        assert str(exc) == "Application 999 was not found."
+    else:
+        raise AssertionError("Expected a missing application to be rejected")
