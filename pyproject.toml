@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jobfit-ingestion"
-version = "0.9.0"
+version = "0.9.1"
 description = "Personalized job discovery, matching, and application tracking dashboard"
 authors = [{name = "Angelina Bai", email = "AngelinaBai@users.noreply.github.com"}]
 license = {file = "LICENSE"}

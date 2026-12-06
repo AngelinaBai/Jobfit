@@ -1,12 +1,12 @@
-# JobFit v0.9.0
+# JobFit v0.9.1
 
 Created by **Angelina Bai**.
 
 JobFit is a local job-discovery and application-tracking system. It collects public job postings, ranks them against a personalized early-career profile, and stores job-search progress in PostgreSQL.
 
-## v0.9.0 highlights
+## v0.9.1 highlights
 
-- **Today ranking:** the default view now combines personalized fit, early-career signals, and a meaningful freshness boost.
+- **Freshness-first ranking:** postings within 24 hours rank ahead of those within 3 days, then 7 days; personalized fit orders jobs within each group. The default feed covers 7 days, with optional 30- and 90-day views. Missing posting dates rank last and are labeled as unavailable. Discovery time only limits the window for undated jobs.
 - **Balanced career tracks:** every recommendation is classified as Tech, Quant, or Adjacent, with dedicated filters and a combined default view.
 - **Broader opportunity set:** additional verified startup, mid-sized technology, and quantitative-firm sources expand beyond large employers.
 - **Verified source onboarding:** JobFit extracts and validates individual jobs before a source enters the watchlist; zero results are reported as inconclusive rather than successful.

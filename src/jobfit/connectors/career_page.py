@@ -28,7 +28,7 @@ class CareerPageConnector:
     def __init__(self, timeout_seconds: float = 20.0, session: requests.Session | None = None):
         self.timeout_seconds = timeout_seconds
         self.session = session or requests.Session()
-        self.headers = {"User-Agent": "JobFit/0.9.0 (+public-career-page-parser)"}
+        self.headers = {"User-Agent": "JobFit/0.9.1 (+public-career-page-parser)"}
 
     def fetch_jobs(self, *, source_identifier: str, company_name: str) -> list[NormalizedJob]:
         root_url = source_identifier

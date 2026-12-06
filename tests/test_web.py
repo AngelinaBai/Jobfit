@@ -11,9 +11,9 @@ def test_dashboard_template_exists():
 def test_project_metadata_contains_author_and_web_command():
     root = Path(__file__).parents[1]
     text = (root / "pyproject.toml").read_text()
-    assert 'version = "0.9.0"' in text
+    assert 'version = "0.9.1"' in text
     manifest = (root / "browser-extension/manifest.json").read_text()
-    assert '"version": "0.9.0"' in manifest
+    assert '"version": "0.9.1"' in manifest
     assert 'name = "Angelina Bai"' in text
     assert 'jobfit-web = "jobfit.web:main"' in text
     assert (root / "LICENSE").exists()

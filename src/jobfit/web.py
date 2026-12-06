@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import joinedload
 
 from jobfit.config import Settings
@@ -33,12 +33,12 @@ from jobfit.services.career_discovery import discover_career_source
 from jobfit.services.deduplication import deduplicate_jobs, job_duplicate_keys
 from jobfit.services.filtering import (
     DEFAULT_OPPORTUNITY_TYPE,
-    MAX_POSTED_AGE_DAYS,
     matches_opportunity_type,
     matches_terms,
 )
 from jobfit.services.ingestion import ingest_verified_jobs, scan_source
 from jobfit.services.matching import SponsorshipAssessment, score_job
+from jobfit.services.ranking import DEFAULT_POSTED_WITHIN_DAYS, posting_freshness
 from jobfit.services.scan_verification import verify_scan_jobs
 from jobfit.services.sources import (
     add_source,
@@ -51,7 +51,7 @@ from jobfit.services.source_onboarding import required_opportunities, verify_sou
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 
-app = FastAPI(title="JobFit", version="0.9.0")
+app = FastAPI(title="JobFit", version="0.9.1")
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"chrome-extension://.*|moz-extension://.*|http://127\.0\.0\.1(:\d+)?|http://localhost(:\d+)?",
@@ -139,10 +139,22 @@ def _get_dashboard_jobs(
     keyword_scope: str,
     career_track: str,
     opportunity_type: str,
+    posted_within: int = DEFAULT_POSTED_WITHIN_DAYS,
 ) -> list[dict]:
     query_terms = _parse_terms(query)
     location_terms = _parse_terms(location)
-    posting_cutoff = datetime.now(UTC) - timedelta(days=MAX_POSTED_AGE_DAYS)
+    now = datetime.now(UTC)
+    posting_cutoff = now - timedelta(days=posted_within)
+    # Order before bounding the candidate pool so old discoveries cannot crowd
+    # out genuinely recent postings. Unknown/future dates receive no fresh tier.
+    posting_group = case(
+        (Job.date_posted > now, 4),
+        (Job.date_posted >= now - timedelta(hours=24), 0),
+        (Job.date_posted >= now - timedelta(days=3), 1),
+        (Job.date_posted >= now - timedelta(days=7), 2),
+        (Job.date_posted.is_not(None), 3),
+        else_=4,
+    )
 
     with SessionFactory() as session:
         statement = (
@@ -151,9 +163,9 @@ def _get_dashboard_jobs(
             .where(
                 Job.status == "active",
                 Job.dismissed.is_(False),
-                or_(Job.date_posted.is_(None), Job.date_posted >= posting_cutoff),
+                func.coalesce(Job.date_posted, Job.date_discovered) >= posting_cutoff,
             )
-            .order_by(Job.date_discovered.desc())
+            .order_by(posting_group, Job.date_posted.desc(), Job.date_discovered.desc(), Job.id.desc())
         )
         # Provider-hosted PostgreSQL is network-bound. Apply conservative SQL
         # supersets first, then retain the exact word-boundary checks below.
@@ -246,26 +258,23 @@ def _get_dashboard_jobs(
             if current_status != status:
                 continue
 
-        reference_date = job.date_posted or job.date_discovered
-        if reference_date.tzinfo is None:
-            reference_date = reference_date.replace(tzinfo=UTC)
-        age_days = max(0, (datetime.now(UTC) - reference_date).days)
-        freshness_boost = 20 if age_days <= 1 else 14 if age_days <= 3 else 8 if age_days <= 7 else 3 if age_days <= 14 else 0
+        freshness_group, freshness_label = posting_freshness(job, now=now)
         rows.append({
             "job": job,
             "match": result,
             "application": job.application,
-            "age_days": age_days,
-            "freshness_boost": freshness_boost,
-            "today_priority": result.score + freshness_boost,
+            "freshness_group": freshness_group,
+            "freshness_label": freshness_label,
         })
 
     if sort_mode == "today":
         rows.sort(
             key=lambda row: (
-                row["today_priority"],
+                -row["freshness_group"],
+                row["match"].score,
                 row["match"].title_seniority_priority,
-                row["job"].date_discovered,
+                (row["job"].date_posted or row["job"].date_discovered).replace(tzinfo=UTC),
+                row["job"].id,
             ),
             reverse=True,
         )
@@ -316,6 +325,7 @@ def dashboard(
         DEFAULT_OPPORTUNITY_TYPE, pattern="^(both|new-grad|intern)$"
     ),
     message: str | None = Query(None),
+    posted_within: Annotated[int, Query(ge=1, le=90)] = DEFAULT_POSTED_WITHIN_DAYS,
 ) -> HTMLResponse:
     is_admin = _has_admin_credentials(request)
     rows = _get_dashboard_jobs(
@@ -331,6 +341,7 @@ def dashboard(
         keyword_scope=keyword_scope,
         career_track=career_track,
         opportunity_type=opportunity_type,
+        posted_within=posted_within,
     )
 
     with SessionFactory() as session:
@@ -338,7 +349,7 @@ def dashboard(
             "jobs": session.scalar(
                 select(func.count(Job.id)).where(
                     Job.status == "active",
-                    or_(Job.date_posted.is_(None), Job.date_posted >= datetime.now(UTC) - timedelta(days=MAX_POSTED_AGE_DAYS)),
+                    func.coalesce(Job.date_posted, Job.date_discovered) >= datetime.now(UTC) - timedelta(days=posted_within),
                 )
             ) or 0,
             "sources": session.scalar(select(func.count(JobSource.id)).where(JobSource.enabled.is_(True))) or 0,
@@ -378,6 +389,7 @@ def dashboard(
                 "keyword_scope": keyword_scope,
                 "career_track": career_track,
                 "opportunity_type": opportunity_type,
+                "posted_within": posted_within,
             },
             "message": message,
             "statuses": [ApplicationStatus.SAVED.value],

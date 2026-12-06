@@ -113,7 +113,7 @@ def discover_career_source(
         response = client.get(
             url,
             timeout=timeout_seconds,
-            headers={"User-Agent": "JobFit/0.9.0 (+public-career-page-discovery)"},
+            headers={"User-Agent": "JobFit/0.9.1 (+public-career-page-discovery)"},
         )
         response.raise_for_status()
     except requests.RequestException as exc:

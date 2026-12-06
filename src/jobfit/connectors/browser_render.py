@@ -16,7 +16,7 @@ def render_public_page(url: str, *, timeout_seconds: float = 20.0) -> tuple[str,
         from playwright.sync_api import sync_playwright
     except ImportError as exc:  # pragma: no cover - dependency should be installed
         raise BrowserRenderError(
-            "Playwright is not installed. Reinstall JobFit v0.9.0 dependencies."
+            "Playwright is not installed. Reinstall JobFit v0.9.1 dependencies."
         ) from exc
 
     timeout_ms = max(1_000, int(timeout_seconds * 1000))
@@ -25,7 +25,7 @@ def render_public_page(url: str, *, timeout_seconds: float = 20.0) -> tuple[str,
             browser = p.chromium.launch(headless=True)
             try:
                 page = browser.new_page(
-                    user_agent="JobFit/0.9.0 (+public-career-page-renderer)",
+                    user_agent="JobFit/0.9.1 (+public-career-page-renderer)",
                     viewport={"width": 1440, "height": 1000},
                 )
                 page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
